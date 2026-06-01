@@ -6,11 +6,32 @@ export function ScrollAnimationProvider({ children }) {
   const callbacksRef = useRef(new Map());
   const observerRef  = useRef(null);
 
+  const getObserver = useCallback(() => {
+    if (!observerRef.current) {
+      observerRef.current = new IntersectionObserver(
+        (entries) => {
+          entries.forEach(entry => {
+            if (entry.isIntersecting) {
+              const cb = callbacksRef.current.get(entry.target);
+              if (cb) {
+                cb();
+                observerRef.current?.unobserve(entry.target);
+                callbacksRef.current.delete(entry.target);
+              }
+            }
+          });
+        },
+        { threshold: 0.1 }
+      );
+    }
+    return observerRef.current;
+  }, []);
+
   const observe = useCallback((el, cb) => {
     if (!el) return;
     callbacksRef.current.set(el, cb);
-    observerRef.current?.observe(el);
-  }, []);
+    getObserver().observe(el);
+  }, [getObserver]);
 
   const unobserve = useCallback((el) => {
     if (!el) return;
@@ -19,25 +40,9 @@ export function ScrollAnimationProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    observerRef.current = new IntersectionObserver(
-      (entries) => {
-        entries.forEach(entry => {
-          if (entry.isIntersecting) {
-            const cb = callbacksRef.current.get(entry.target);
-            if (cb) {
-              cb();
-              observerRef.current?.unobserve(entry.target);
-              callbacksRef.current.delete(entry.target);
-            }
-          }
-        });
-      },
-      { threshold: 0.15 }
-    );
     return () => observerRef.current?.disconnect();
   }, []);
 
-  // .js file mein JSX nahi chalta — createElement use karo
   return createElement(
     ObserverContext.Provider,
     { value: { observe, unobserve } },
@@ -53,11 +58,12 @@ export function useScrollAnimation() {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
+    if (visible) return;
 
     if (!ctx) {
       const obs = new IntersectionObserver(
         ([entry]) => { if (entry.isIntersecting) { setVisible(true); obs.disconnect(); } },
-        { threshold: 0.15 }
+        { threshold: 0.1 }
       );
       obs.observe(el);
       return () => obs.disconnect();
@@ -65,7 +71,7 @@ export function useScrollAnimation() {
 
     ctx.observe(el, () => setVisible(true));
     return () => ctx.unobserve(el);
-  }, [ctx]);
+  }, [ctx, visible]);
 
   return { ref, visible };
 }
