@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { callAnyAI } from '../../hooks/useAIChat';
 import { AlertCircle, Download, Copy, Check } from 'lucide-react';
-import { downloadDietPDF } from '../../utils/generatePDF';
+import { downloadDietPDF, parsePlan } from '../../utils/generatePDF';
 
 const GOALS      = ['Weight Loss', 'Muscle Gain', 'Maintain Weight', 'Athletic Performance'];
 const DIETS      = ['Vegetarian', 'Non-Vegetarian', 'Vegan', 'Eggetarian'];
@@ -144,8 +144,19 @@ Keep response clean and easy to read. Format with Day 1, Day 2... headers.`;
 
       {plan && (
         <motion.div initial={{ opacity:0 }} animate={{ opacity:1 }} className="space-y-3">
-          <div className="bg-white/5 rounded-xl p-4 text-sm text-slate-300 leading-relaxed whitespace-pre-wrap max-h-72 overflow-y-auto no-scrollbar border border-white/8">
-            {plan}
+          <div className="max-h-96 overflow-y-auto no-scrollbar space-y-2 pr-1">
+            {parsePlan(plan, 'diet').map((item, index) => item.kind === 'day' ? (
+              <div key={index} className="rounded-xl bg-gradient-to-r from-cyan-500/20 to-violet-500/20 border border-cyan-400/25 px-4 py-3 mt-4 first:mt-0">
+                <p className="text-sm font-display font-bold text-white">Day {item.number}{item.text ? ` - ${item.text}` : ''}</p>
+              </div>
+            ) : item.kind === 'section' ? (
+              <div key={index} className="text-xs font-display font-bold uppercase tracking-wider text-violet-300 pt-3">{item.text}</div>
+            ) : (
+              <div key={index} className={`rounded-xl border px-3 py-2.5 text-xs leading-relaxed ${item.kind === 'metric' ? 'bg-emerald-500/10 border-emerald-400/20 text-emerald-200' : 'bg-white/5 border-white/8 text-slate-300'}`}>
+                {item.kind === 'meal' && <span className="font-bold text-cyan-300 mr-2">{item.label}:</span>}
+                {item.text}
+              </div>
+            ))}
           </div>
           <div className="grid grid-cols-2 gap-2">
             <motion.button whileTap={{scale:0.97}} onClick={copyPlan}
