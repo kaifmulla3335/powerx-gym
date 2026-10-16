@@ -6,7 +6,10 @@ async function attempt(url, key, model, messages, headers = {}) {
   const response = await fetch(url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', ...headers },
-    body: JSON.stringify({ model, max_tokens: 1000, temperature: 0.7, messages }),
+    body: JSON.stringify({
+      model, max_tokens: 3500, temperature: 0.7, messages,
+      ...(url.includes('groq.com') ? { reasoning_effort: 'low' } : {}),
+    }),
     signal: AbortSignal.timeout(12000),
   });
   const data = await response.json().catch(() => ({}));
