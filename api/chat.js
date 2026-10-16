@@ -1,6 +1,6 @@
 export const config = { runtime: 'edge' };
 
-const GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
+const GROQ_MODELS = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b'];
 
 async function attempt(url, key, model, messages, headers = {}) {
   const response = await fetch(url, {
