@@ -1,73 +1,51 @@
-// Vercel Edge Function — keeps API keys server-side
-// Deploy: Vercel > Project Settings > Environment Variables mein add karo:
-//   GROQ_API_KEY = gsk_...
-//   OPENROUTER_API_KEY = sk-or-v1-...
-
 export const config = { runtime: 'edge' };
 
-const GROQ_KEY = process.env.GROQ_API_KEY;
-const OR_KEY   = process.env.OPENROUTER_API_KEY;
+const GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
 
-const OR_FREE_MODELS = [
-  'deepseek/deepseek-r1-0528:free',
-  'deepseek/deepseek-chat:free',
-  'google/gemma-3-27b-it:free',
-  'mistralai/mistral-7b-instruct:free',
-];
-
-async function tryOpenRouter(messages) {
-  if (!OR_KEY) return null;
-  for (const model of OR_FREE_MODELS) {
-    try {
-      const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${OR_KEY}`,
-          'Content-Type':  'application/json',
-          'HTTP-Referer':  'https://powerxgym.vercel.app',
-          'X-Title':       'PowerX Gym',
-        },
-        body: JSON.stringify({ model, max_tokens: 1000, temperature: 0.7, messages }),
-      });
-      const d = await r.json();
-      if (r.status === 429 || r.status === 404) continue;
-      if (r.ok) return d.choices?.[0]?.message?.content || '';
-    } catch { continue; }
-  }
-  return null;
+async function attempt(url, key, model, messages, headers = {}) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify({ model, max_tokens: 1000, temperature: 0.7, messages }),
+    signal: AbortSignal.timeout(12000),
+  });
+  const data = await response.json().catch(() => ({}));
+  const content = data.choices?.[0]?.message?.content;
+  if (response.ok && typeof content === 'string' && content.trim()) return { text: content };
+  return { error: `${model}: ${response.status} ${data.error?.message || 'empty response'}` };
 }
 
 export default async function handler(req) {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, {
-      headers: {
-        'Access-Control-Allow-Origin':  '*',
-        'Access-Control-Allow-Methods': 'POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type',
-      },
-    });
+  if (req.method !== 'POST') return Response.json({ ok: false, error: 'Method not allowed' }, { status: 405 });
+
+  let messages;
+  try { ({ messages } = await req.json()); } catch { /* invalid JSON */ }
+  if (!Array.isArray(messages) || !messages.length || messages.some(m => !['system', 'user', 'assistant'].includes(m.role) || typeof m.content !== 'string')) {
+    return Response.json({ ok: false, error: 'Invalid messages' }, { status: 400 });
   }
 
-  if (req.method !== 'POST') {
-    return new Response(JSON.stringify({ error: 'Method not allowed' }), { status: 405 });
+  const groqKey = process.env.GROQ_API_KEY;
+  const routerKey = process.env.OPENROUTER_API_KEY;
+  if (!groqKey && !routerKey) {
+    return Response.json({ ok: false, error: 'AI service is not configured. Add GROQ_API_KEY or OPENROUTER_API_KEY in Vercel environment variables.' }, { status: 503 });
   }
 
-  const { messages } = await req.json();
+  const errors = [];
+  const providers = [
+    ...GROQ_MODELS.map(model => ({ key: groqKey, url: 'https://api.groq.com/openai/v1/chat/completions', model })),
+    { key: routerKey, url: 'https://openrouter.ai/api/v1/chat/completions', model: 'openrouter/free', headers: { 'HTTP-Referer': 'https://powerx-gym.vercel.app', 'X-Title': 'PowerX Gym' } },
+  ];
 
-  if (GROQ_KEY) {
+  for (const provider of providers) {
+    if (!provider.key) continue;
     try {
-      const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${GROQ_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: 'llama-3.3-70b-versatile', max_tokens: 1000, temperature: 0.7, messages }),
-      });
-      const d = await r.json();
-      if (r.ok) return Response.json({ ok: true, text: d.choices?.[0]?.message?.content || '' });
-    } catch {}
+      const result = await attempt(provider.url, provider.key, provider.model, messages, provider.headers);
+      if (result.text) return Response.json({ ok: true, text: result.text });
+      errors.push(result.error);
+    } catch (error) {
+      errors.push(`${provider.model}: ${error.name || 'network error'}`);
+    }
   }
-
-  const text = await tryOpenRouter(messages);
-  if (text !== null) return Response.json({ ok: true, text });
-
-  return Response.json({ ok: false, error: '❌ All AI models are busy. Try again in a few seconds!' }, { status: 503 });
+  console.error('AI providers failed:', errors.join(' | '));
+  return Response.json({ ok: false, error: 'AI service is temporarily unavailable. Please try again shortly.' }, { status: 503 });
 }
